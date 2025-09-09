@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Google Sheet Data Viewer</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/choices.js/public/assets/styles/choices.min.css"/>
+    <script src="https://cdn.jsdelivr.net/npm/choices.js/public/assets/scripts/choices.min.js" defer></script>
+
+    <style>
+        body { font-family: 'Inter', sans-serif; margin: 0; padding: 20px; background-color: #eef1f5; color: #333; line-height: 1.6; }
+        .app-container { max-width: 1200px; margin: 0 auto; background-color: #ffffff; border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.08); padding: 30px; }
+        h1 { text-align: center; color: #2c3e50; margin-bottom: 30px; font-weight: 600; font-size: 2.2em; }
+        .controls-container { display: flex; gap: 15px; margin-bottom: 25px; flex-wrap: wrap; align-items: center; }
+        
+        #searchInput {
+            width: 300px;
+        }
+        
+        .controls-container .choices {
+            width: 220px;
+        }
+        
+        /* --- MODIFIED: Ensure consistent sizing --- */
+        #searchInput, .choices__inner {
+            box-sizing: border-box;
+            border: 1px solid #dcdcdc;
+            border-radius: 8px;
+        }
+        #searchInput {
+            padding: 11px 12px; /* Adjusted slightly for perfect alignment */
+        }
+        .choices__inner {
+            background-color: #fff;
+            padding: 10px 10px; /* Adjusted padding to match height */
+            min-height: initial; /* Removed min-height to rely on padding */
+        }
+        .choices[data-type*="select-one"].is-open .choices__inner {
+            border-radius: 8px 8px 0 0;
+        }
+
+        #table-container { overflow-x: auto; }
+        table { width: 100%; border-collapse: separate; border-spacing: 0; text-align: left; min-width: 600px; }
+        th, td { padding: 16px 20px; border-bottom: 1px solid #eef1f5; }
+        thead { background-color: #f7f9fc; color: #555; font-weight: 600; }
+        th { cursor: pointer; user-select: none; position: relative; }
+        th::after { content: ''; position: absolute; right: 15px; top: 50%; transform: translateY(-50%); border: 5px solid transparent; opacity: 0.4; }
+        th.sort-asc::after { border-bottom-color: #4a90e2; opacity: 1; }
+        th.sort-desc::after { border-top-color: #4a90e2; opacity: 1; }
+        tbody tr:hover { background-color: #f0f4f7; }
+        td a { color: #4a90e2; font-weight: 500; text-decoration: none; }
+        td a:hover { color: #2968ac; text-decoration: underline; }
+    </style>
+</head>
+<body>
+
+    <div class="app-container">
+        <h1>Your Google Sheet Data</h1>
+        <div class="controls-container">
+            <input type="text" id="searchInput" onkeyup="applyFilters()" placeholder="Search data...">
+            <div id="filters-wrapper" class="controls-container"></div>
+        </div>
+        <div id="table-container">
+            <div id="loading">Loading data... ⏳</div>
+            <div id="error" style="display:none;"></div>
+            <table id="dataTable">
+                <thead></thead>
+                <tbody></tbody>
+            </table>
+        </div>
+    </div>
+
+    <script>
+        const sheetUrl = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQ-eUAgIvTbRXy1jAkvXzhQ7BoT_rX1FB77jEAdo-2q4ksLu1pNVn3OyxhgLel7RlQwsnWMWON3FNuP/pub?output=csv';
+        const table = document.getElementById('dataTable');
+        let tableData = [];
+        let sortDirections = [];
+        
+        // --- MODIFIED: Removed 'Name' and 'Company' from the filters array ---
+        const columnsToFilter = ["Status"];
+
+        document.addEventListener('DOMContentLoaded', async () => {
+            try {
+                document.getElementById('loading').style.display = 'block';
+                const response = await fetch(sheetUrl);
+                if (!response.ok) throw new Error(`HTTP error! Status: ${response.status}`);
+                const csvText = await response.text();
+                const parsedData = parseCSV(csvText);
+                if (parsedData.length > 1) {
+                    tableData = parsedData;
+                    buildFilters();
+                    buildTable(tableData);
+                } else { showError("No data found in the sheet."); }
+            } catch (error) { showError(`Failed to load data: ${error.message}`); } 
+            finally { document.getElementById('loading').style.display = 'none'; }
+        });
+
+        function parseCSV(text) {
+            const rows = text.split(/\r?\n/).map(row => row.split(',').map(cell => cell.trim()));
+            return rows.filter(row => row.length > 1 || (row.length === 1 && row[0] !== ""));
+        }
+        
+        function buildTable(data) {
+            const thead = table.querySelector('thead');
+            const tbody = table.querySelector('tbody');
+            thead.innerHTML = '';
+            tbody.innerHTML = '';
+            const headers = data[0];
+            sortDirections = Array(headers.length).fill(null);
+            const headerRow = document.createElement('tr');
+            headers.forEach((headerText, index) => {
+                if (index === 1) return; 
+                const th = document.createElement('th');
+                th.textContent = headerText;
+                th.onclick = () => sortTable(index);
+                headerRow.appendChild(th);
+            });
+            thead.appendChild(headerRow);
+            const bodyData = data.slice(1);
+            bodyData.forEach(rowData => {
+                const tr = document.createElement('tr');
+                const linkTd = document.createElement('td');
+                const numberText = rowData[0];
+                const url = rowData[1];
+                linkTd.innerHTML = `<a href="${url}" target="_blank" rel="noopener noreferrer">${numberText}</a>`;
+                tr.appendChild(linkTd);
+                for (let i = 2; i < rowData.length; i++) {
+                    const td = document.createElement('td');
+                    td.textContent = rowData[i];
+                    tr.appendChild(td);
+                }
+                tbody.appendChild(tr);
+            });
+        }
+        
+        function sortTable(dataColumnIndex) {
+            const headers = tableData[0];
+            const bodyData = tableData.slice(1);
+            const currentDirection = sortDirections[dataColumnIndex];
+            const newDirection = currentDirection === 'asc' ? 'desc' : 'asc';
+            sortDirections.fill(null);
+            sortDirections[dataColumnIndex] = newDirection;
+            bodyData.sort((a, b) => {
+                const aText = a[dataColumnIndex] || '';
+                const bText = b[dataColumnIndex] || '';
+                const aNum = parseFloat(aText);
+                const bNum = parseFloat(bText);
+                const valA = !isNaN(aNum) && aText.trim() !== "" ? aNum : aText.toLowerCase();
+                const valB = !isNaN(bNum) && bText.trim() !== "" ? bNum : bText.toLowerCase();
+                if (valA < valB) return newDirection === 'asc' ? -1 : 1;
+                if (valA > valB) return newDirection === 'asc' ? 1 : -1;
+                return 0;
+            });
+            buildTable([headers, ...bodyData]);
+            applyFilters();
+        }
+
+        function buildFilters() {
+            const filtersContainer = document.getElementById('filters-wrapper');
+            const headers = tableData[0];
+            columnsToFilter.forEach(columnName => {
+                const columnIndex = headers.indexOf(columnName);
+                if (columnIndex === -1) return;
+                const uniqueValues = [...new Set(tableData.slice(1).map(row => row[columnIndex]))].sort();
+                const select = document.createElement('select');
+                select.id = `filter-${columnName.toLowerCase()}`;
+                select.dataset.placeholder = `All ${columnName}`;
+                let defaultOption = document.createElement('option');
+                defaultOption.value = "";
+                defaultOption.textContent = `All ${columnName}`;
+                select.appendChild(defaultOption);
+                uniqueValues.forEach(value => {
+                    if (value) {
+                        let option = document.createElement('option');
+                        option.value = value;
+                        option.textContent = value;
+                        select.appendChild(option);
+                    }
+                });
+                filtersContainer.appendChild(select);
+            });
+            columnsToFilter.forEach(columnName => {
+                const selectElement = document.getElementById(`filter-${columnName.toLowerCase()}`);
+                if (selectElement) {
+                    new Choices(selectElement, { searchEnabled: true, itemSelectText: 'Select', removeItemButton: true, });
+                    selectElement.addEventListener('change', applyFilters);
+                }
+            });
+        }
+        
+        function applyFilters() {
+            const searchText = document.getElementById('searchInput').value.toUpperCase();
+            const rows = table.querySelector('tbody').getElementsByTagName('tr');
+            const headers = tableData[0];
+            const activeFilters = {};
+            columnsToFilter.forEach(columnName => {
+                const select = document.getElementById(`filter-${columnName.toLowerCase()}`);
+                if (select && select.value) {
+                    const columnIndex = headers.indexOf(columnName);
+                    activeFilters[columnIndex] = select.value;
+                }
+            });
+            for (let i = 0; i < rows.length; i++) {
+                const row = rows[i];
+                const originalRowData = tableData[i + 1];
+                let showRow = true;
+                for (const colIndex in activeFilters) {
+                    if (originalRowData[colIndex] !== activeFilters[colIndex]) {
+                        showRow = false;
+                        break;
+                    }
+                }
+                if (!showRow) {
+                    row.style.display = 'none';
+                    continue;
+                }
+                if (searchText) {
+                    if (!row.textContent.toUpperCase().includes(searchText)) {
+                        showRow = false;
+                    }
+                }
+                row.style.display = showRow ? "" : "none";
+            }
+        }
+
+        function showError(message) {
+            const e = document.getElementById('error');
+            e.textContent = message;
+            e.style.display = 'block';
+        }
+    </script>
+
+</body>
+</html>
